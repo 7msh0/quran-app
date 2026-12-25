@@ -1,5 +1,10 @@
+import { Capacitor } from '@capacitor/core'
 import { createSpeechMonitor } from 'monosklet/singlethread'
 import { createVoskletMonoWorker } from 'monosklet/worker'
+
+const MODEL_URL = Capacitor.isNativePlatform()
+  ? '/models/vosk-model-ar-mgb2-0.4.tar'
+  : 'https://github.com/7msh0/quran-app/releases/download/v1.0-model/vosk-model-ar-mgb2-0.4.tar'
 
 type Engine = Awaited<ReturnType<typeof createVoskletMonoWorker>>
 type Model = Awaited<ReturnType<Engine['loadModel']>>
@@ -44,7 +49,7 @@ async function loadModel(): Promise<{ engine: Engine; model: Model }> {
   if (!modelPromise) {
     modelPromise = engine
       .loadModel({
-        url: '/models/vosk-model-ar-mgb2-0.4.tar.gz',
+        url: MODEL_URL,
         id: 'vosk-model-ar-mgb2-0.4',
         storagePath: 'Arabic',
       })

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { Capacitor } from '@capacitor/core'
 import { fetchSurahList } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
 import { downloadAllAudio, isAudioCached, type AudioDownloadProgress } from '../offline/audioCache'
@@ -147,14 +148,16 @@ export default function SurahList() {
               placeholder="ابحث عن سورة..."
               className="w-full bg-surface border border-border rounded-xl px-4 py-2.5 text-sm text-fg placeholder:text-muted focus:outline-none focus:border-accent/50 transition"
             />
-            <button
-              type="button"
-              onClick={handleDownloadAudio}
-              disabled={audioDownloadStatus === 'downloading' || surahs.length === 0}
-              className="mt-2 px-4 py-2 rounded-lg bg-accent text-accent-fg text-sm font-bold hover:opacity-90 disabled:opacity-50 transition"
-            >
-              {audioDownloadStatus === 'complete' ? 'إعادة التحميل' : 'تحميل الصوت'}
-            </button>
+            {Capacitor.isNativePlatform() && (
+              <button
+                type="button"
+                onClick={handleDownloadAudio}
+                disabled={audioDownloadStatus === 'downloading' || surahs.length === 0}
+                className="mt-2 px-4 py-2 rounded-lg bg-accent text-accent-fg text-sm font-bold hover:opacity-90 disabled:opacity-50 transition"
+              >
+                {audioDownloadStatus === 'complete' ? 'إعادة التحميل' : 'تحميل الصوت'}
+              </button>
+            )}
             {audioDownloadStatus === 'downloading' && (
               <div className="mt-2" aria-live="polite">
                 <div

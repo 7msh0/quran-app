@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { Directory, Filesystem } from '@capacitor/filesystem'
 import type { Surah } from '../types'
 
+const isNative = Capacitor.isNativePlatform()
 const AUDIO_DIRECTORY = 'audio'
 const inFlightDownloads = new Map<string, Promise<string>>()
 const objectUrls = new Map<string, string>()
@@ -47,6 +48,8 @@ async function getCachedAudioUrl(path: string): Promise<string> {
 }
 
 export async function isAudioCached(surah: number, ayah: number): Promise<boolean> {
+  if (!isNative) return false
+
   try {
     await Filesystem.stat({ path: getAudioPath(surah, ayah), directory: Directory.Data })
     return true
@@ -101,7 +104,8 @@ async function ensureAudioInternal(
   }
 }
 
-export function ensureAudio(remoteUrl: string, surah: number, ayah: number): Promise<string> {
+export async function ensureAudio(remoteUrl: string, surah: number, ayah: number): Promise<string> {
+  if (!isNative) return remoteUrl
   return ensureAudioInternal(remoteUrl, surah, ayah)
 }
 
@@ -125,6 +129,10 @@ export async function downloadAllAudio(
   surahs: Surah[],
   onProgress: (progress: AudioDownloadProgress) => void,
 ): Promise<void> {
+  if (!isNative) {
+    throw new Error('Audio download is only available in the mobile app.')
+  }
+
   const total = surahs.reduce((sum, surah) => sum + surah.ayahs.length, 0)
   let current = 0
 
