@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $modelsDirectory = Join-Path $projectRoot 'public\models'
@@ -11,6 +12,7 @@ if (Test-Path -LiteralPath $archivePath) {
 }
 
 $tarCommand = Get-Command 'tar.exe' -ErrorAction Stop
+$curlCommand = Get-Command 'curl.exe' -ErrorAction Stop
 $temporaryDirectory = Join-Path ([IO.Path]::GetTempPath()) ("vosk-model-" + [guid]::NewGuid().ToString('N'))
 $zipPath = Join-Path $temporaryDirectory 'model.zip'
 $temporaryTarPath = Join-Path $temporaryDirectory 'model.tar'
@@ -19,7 +21,12 @@ $extractDirectory = Join-Path $temporaryDirectory 'extracted'
 try {
     New-Item -ItemType Directory -Path $modelsDirectory -Force | Out-Null
     New-Item -ItemType Directory -Path $extractDirectory -Force | Out-Null
-    Invoke-WebRequest -Uri $modelUrl -OutFile $zipPath
+
+    & $curlCommand.Source -L --fail --output $zipPath $modelUrl
+    if ($LASTEXITCODE -ne 0) {
+        throw "curl.exe failed with exit code $LASTEXITCODE."
+    }
+
     Expand-Archive -LiteralPath $zipPath -DestinationPath $extractDirectory
 
     $modelDirectories = @(Get-ChildItem -LiteralPath $extractDirectory -Directory)
