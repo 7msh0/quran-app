@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Light — warm parchment, easy on the eyes */
+  --bg: 243 237 224;
+  --surface: 250 246 235;
+  --surface-2: 255 252 243;
+  --border: 220 211 190;
+  --fg: 46 40 34;
+  --muted: 120 110 96;
+  --accent: 15 107 71;
+  --accent-fg: 255 255 255;
+}
+
+html.dark {
+  /* Dark — deep emerald night + warm gold */
+  --bg: 8 20 16;
+  --surface: 13 30 23;
+  --surface-2: 20 46 34;
+  --border: 26 58 42;
+  --fg: 242 234 214;
+  --muted: 122 146 130;
+  --accent: 212 175 55;
+  --accent-fg: 8 20 16;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  font-family: 'Cairo', system-ui, -apple-system, sans-serif;
+  background: rgb(var(--bg));
+  color: rgb(var(--fg));
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior-y: none;
+}
+
+.quran-text {
+  font-family: 'Amiri Quran', 'Amiri', serif;
+  line-height: 2.4;
+  letter-spacing: 0;
+  font-feature-settings: "liga" 1, "calt" 1;
+}
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: rgb(var(--bg)); }
+::-webkit-scrollbar-thumb { background: rgb(var(--border)); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: rgb(var(--muted) / 0.5); }
+
+
+@keyframes fadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
