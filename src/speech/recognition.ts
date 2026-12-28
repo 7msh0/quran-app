@@ -118,6 +118,7 @@ function createWebRecognition(
   }
 
   const start = async () => {
+    console.log('[ws] start', Math.round(performance.now()))
     if (stopped) return
     const RecognitionConstructor =
       window.SpeechRecognition || window.webkitSpeechRecognition
@@ -139,6 +140,7 @@ function createWebRecognition(
         }
         if (!transcript) return
         const lastResult = event.results[event.results.length - 1]
+        console.log('[ws]', JSON.stringify({ t: Math.round(performance.now()), transcript, isFinal: lastResult?.isFinal ?? false, resultIndex: event.resultIndex, resultsLen: event.results.length }))
         onResult({ transcript, isFinal: lastResult?.isFinal ?? false })
       }
       recognition.onerror = (event) => {
@@ -152,6 +154,7 @@ function createWebRecognition(
         }
       }
       recognition.onend = () => {
+        console.log('[ws] onend', Math.round(performance.now()))
         if (stopped) return
         restartTimer = window.setTimeout(() => {
           restartTimer = null
@@ -164,6 +167,7 @@ function createWebRecognition(
   }
 
   const stop = () => {
+    console.log('[ws] stop', Math.round(performance.now()))
     if (stopped) return
     stopped = true
     if (restartTimer !== null) {
