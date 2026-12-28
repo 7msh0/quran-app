@@ -4,7 +4,7 @@ import { createVoskletMonoWorker } from 'monosklet/worker'
 
 const MODEL_URL = Capacitor.isNativePlatform()
   ? '/models/vosk-model-ar-mgb2-0.4.tar'
-  : 'https://github.com/7msh0/quran-app/releases/download/v1.0-model/vosk-model-ar-mgb2-0.4.tar'
+  : 'https://huggingface.co/spaces/hmsh0/quran-vosk-model/resolve/main/vosk-model-ar-mgb2-0.4.tar';
 
 type Engine = Awaited<ReturnType<typeof createVoskletMonoWorker>>
 type Model = Awaited<ReturnType<Engine['loadModel']>>
