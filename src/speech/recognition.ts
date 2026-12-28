@@ -105,15 +105,12 @@ function createWebRecognition(
 ): RecognitionSession {
   let recognition: WebSpeechRecognition | null = null
   let stopped = false
-  let emitEnabled = true
-  let running = false
   let restartTimer: number | null = null
 
   const startRecognition = (reportStartError: boolean) => {
-    if (!recognition || stopped || running) return
+    if (!recognition || stopped) return
     try {
       recognition.start()
-      running = true
     } catch (error) {
       if (reportStartError) throw error
       onError?.(error)
@@ -121,13 +118,7 @@ function createWebRecognition(
   }
 
   const start = async () => {
-    console.log('[ws] start', Math.round(performance.now()))
     if (stopped) return
-    emitEnabled = true
-    if (restartTimer !== null) {
-      window.clearTimeout(restartTimer)
-      restartTimer = null
-    }
     const RecognitionConstructor =
       window.SpeechRecognition || window.webkitSpeechRecognition
     if (!RecognitionConstructor) {
@@ -142,14 +133,12 @@ function createWebRecognition(
       recognition.continuous = true
       recognition.interimResults = true
       recognition.onresult = (event) => {
-        if (!emitEnabled) return
         let transcript = ''
         for (let index = event.resultIndex; index < event.results.length; index += 1) {
           transcript += event.results[index][0].transcript
         }
         if (!transcript) return
         const lastResult = event.results[event.results.length - 1]
-        console.log('[ws]', JSON.stringify({ t: Math.round(performance.now()), transcript, isFinal: lastResult?.isFinal ?? false, resultIndex: event.resultIndex, resultsLen: event.results.length }))
         onResult({ transcript, isFinal: lastResult?.isFinal ?? false })
       }
       recognition.onerror = (event) => {
@@ -163,8 +152,6 @@ function createWebRecognition(
         }
       }
       recognition.onend = () => {
-        console.log('[ws] onend', Math.round(performance.now()))
-        running = false
         if (stopped) return
         restartTimer = window.setTimeout(() => {
           restartTimer = null
@@ -177,8 +164,19 @@ function createWebRecognition(
   }
 
   const stop = () => {
-    console.log('[ws] stop', Math.round(performance.now()))
-    emitEnabled = false
+    if (stopped) return
+    stopped = true
+    if (restartTimer !== null) {
+      window.clearTimeout(restartTimer)
+      restartTimer = null
+    }
+    if (recognition) {
+      try {
+        recognition.stop()
+      } catch (error) {
+        onError?.(error)
+      }
+    }
   }
 
   return { start, stop }

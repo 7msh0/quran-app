@@ -1,4 +1,3 @@
-import { Capacitor } from '@capacitor/core'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { fetchSurah } from '../api'
@@ -11,9 +10,6 @@ import {
   type RecognitionSession,
 } from '../speech/recognition'
 import type { SurahDetail } from '../types'
-
-const ADVANCE_DELAY_MS = Capacitor.isNativePlatform() ? 800 : 150
-const TASMEE_REVEAL_MS = Capacitor.isNativePlatform() ? 1500 : 400
 
 function toArabicNum(n: number): string {
   return String(n).replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d])
@@ -348,7 +344,7 @@ export default function SurahReader() {
           } else {
             stopTracking()
           }
-        }, TASMEE_REVEAL_MS)
+        }, 1500)
         return
       }
       setTimeout(() => {
@@ -375,7 +371,7 @@ export default function SurahReader() {
         } else {
           stopTracking()
         }
-      }, ADVANCE_DELAY_MS)
+      }, 800)
     } else {
       if (pauseTimerRef.current) {
         window.clearTimeout(pauseTimerRef.current)
@@ -424,7 +420,6 @@ export default function SurahReader() {
   }
 
   const switchTrackAyah = (newAyah: number) => {
-    console.log('[switch]', newAyah, Date.now())
     if (!surah) return
     if (pauseTimerRef.current) {
       window.clearTimeout(pauseTimerRef.current)
