@@ -2,13 +2,38 @@ import { Capacitor } from '@capacitor/core'
 import { createSpeechMonitor } from 'monosklet/singlethread'
 import { createVoskletMonoWorker } from 'monosklet/worker'
 
-const MODEL_URL = Capacitor.isNativePlatform()
-  ? '/models/vosk-model-ar-mgb2-0.4.tar'
-  : 'https://huggingface.co/spaces/hmsh0/quran-vosk-model/resolve/main/vosk-model-ar-mgb2-0.4.tar';
+const MODEL_URL = '/models/vosk-model-ar-mgb2-0.4.tar'
 
 type Engine = Awaited<ReturnType<typeof createVoskletMonoWorker>>
 type Model = Awaited<ReturnType<Engine['loadModel']>>
 type SpeechMonitor = ReturnType<typeof createSpeechMonitor>
+
+interface WebSpeechRecognitionResult {
+  readonly 0: { readonly transcript: string }
+  readonly isFinal: boolean
+}
+
+interface WebSpeechRecognition {
+  lang: string
+  continuous: boolean
+  interimResults: boolean
+  onresult: ((event: {
+    resultIndex: number
+    results: ArrayLike<WebSpeechRecognitionResult>
+  }) => void) | null
+  onerror: ((event: { error: string }) => void) | null
+  onend: (() => void) | null
+  start(): void
+  stop(): void
+  abort(): void
+}
+
+declare global {
+  interface Window {
+    SpeechRecognition?: new () => WebSpeechRecognition
+    webkitSpeechRecognition?: new () => WebSpeechRecognition
+  }
+}
 
 export interface RecognitionResult {
   transcript: string
@@ -63,6 +88,101 @@ async function loadModel(): Promise<{ engine: Engine; model: Model }> {
 }
 
 export function createRecognition(
+  onResult: (result: RecognitionResult) => void,
+  onError?: (error: unknown) => void,
+  onProgress: (fraction: number) => void = () => undefined,
+): RecognitionSession {
+  if (!Capacitor.isNativePlatform()) {
+    return createWebRecognition(onResult, onError)
+  }
+
+  return createNativeRecognition(onResult, onError, onProgress)
+}
+
+function createWebRecognition(
+  onResult: (result: RecognitionResult) => void,
+  onError?: (error: unknown) => void,
+): RecognitionSession {
+  let recognition: WebSpeechRecognition | null = null
+  let stopped = false
+  let restartTimer: number | null = null
+
+  const startRecognition = (reportStartError: boolean) => {
+    if (!recognition || stopped) return
+    try {
+      recognition.start()
+    } catch (error) {
+      if (reportStartError) throw error
+      onError?.(error)
+    }
+  }
+
+  const start = async () => {
+    if (stopped) return
+    const RecognitionConstructor =
+      window.SpeechRecognition || window.webkitSpeechRecognition
+    if (!RecognitionConstructor) {
+      stopped = true
+      onError?.('unsupported')
+      return
+    }
+
+    if (!recognition) {
+      recognition = new RecognitionConstructor()
+      recognition.lang = 'ar-SA'
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.onresult = (event) => {
+        let transcript = ''
+        for (let index = event.resultIndex; index < event.results.length; index += 1) {
+          transcript += event.results[index][0].transcript
+        }
+        if (!transcript) return
+        const lastResult = event.results[event.results.length - 1]
+        onResult({ transcript, isFinal: lastResult?.isFinal ?? false })
+      }
+      recognition.onerror = (event) => {
+        if (event.error === 'no-speech' || event.error === 'aborted') return
+        if (event.error === 'not-allowed') {
+          onError?.('denied')
+        } else if (event.error === 'network') {
+          onError?.('no-network')
+        } else {
+          onError?.(event.error)
+        }
+      }
+      recognition.onend = () => {
+        if (stopped) return
+        restartTimer = window.setTimeout(() => {
+          restartTimer = null
+          startRecognition(false)
+        }, 250)
+      }
+    }
+
+    startRecognition(true)
+  }
+
+  const stop = () => {
+    if (stopped) return
+    stopped = true
+    if (restartTimer !== null) {
+      window.clearTimeout(restartTimer)
+      restartTimer = null
+    }
+    if (recognition) {
+      try {
+        recognition.stop()
+      } catch (error) {
+        onError?.(error)
+      }
+    }
+  }
+
+  return { start, stop }
+}
+
+function createNativeRecognition(
   onResult: (result: RecognitionResult) => void,
   onError?: (error: unknown) => void,
   onProgress: (fraction: number) => void = () => undefined,
