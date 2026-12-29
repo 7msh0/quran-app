@@ -1,10 +1,19 @@
 {
   "appId": "com.vortex.quran",
-  "appName": "Quran App",
+  "appName": "القرءان المتتبع",
   "webDir": "dist",
   "plugins": {
     "CapacitorHttp": {
       "enabled": true
+    },
+    "SplashScreen": {
+      "launchShowDuration": 0,
+      "launchAutoHide": true,
+      "backgroundColor": "#081410",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP",
+      "splashFullScreen": true,
+      "splashImmersive": true
     }
   }
 }
