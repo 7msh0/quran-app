@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { Directory, Filesystem } from '@capacitor/filesystem'
+import { fetchSurahList } from '../api'
 import type { Surah } from '../types'
 
 const isNative = Capacitor.isNativePlatform()
@@ -11,6 +12,18 @@ export interface AudioDownloadProgress {
   current: number
   total: number
   percentage: number
+}
+
+export interface AudioDownloadResult {
+  done: number
+  total: number
+  failed: number
+}
+
+export interface AudioDownloadOptions {
+  onProgress?: (done: number, total: number, failed: number) => void
+  shouldPause?: () => boolean
+  shouldCancel?: () => boolean
 }
 
 function getAudioPath(surah: number, ayah: number): string {
@@ -138,38 +151,67 @@ export async function clearAudioCache(): Promise<void> {
   objectUrls.clear()
 }
 
-export async function downloadAllAudio(
+export function downloadAllAudio(options?: AudioDownloadOptions): Promise<AudioDownloadResult>
+export function downloadAllAudio(
   surahs: Surah[],
-  onProgress: (progress: AudioDownloadProgress) => void,
-): Promise<void> {
+  onProgress?: (progress: AudioDownloadProgress) => void,
+): Promise<AudioDownloadResult>
+export async function downloadAllAudio(
+  optionsOrSurahs: AudioDownloadOptions | Surah[] = {},
+  legacyOnProgress?: (progress: AudioDownloadProgress) => void,
+): Promise<AudioDownloadResult> {
   if (!isNative) {
     throw new Error('Audio download is only available in the mobile app.')
   }
 
-  const total = surahs.reduce((sum, surah) => sum + surah.ayahs.length, 0)
-  let current = 0
+  const legacyCall = Array.isArray(optionsOrSurahs)
+  const options = legacyCall ? {} : optionsOrSurahs
+  const surahs = legacyCall ? optionsOrSurahs : await fetchSurahList()
+  const files = surahs.flatMap((surah) =>
+    surah.ayahs.map((ayah) => ({
+      surah: surah.number,
+      ayah: ayah.numberInSurah,
+      audio: ayah.audio,
+    })),
+  )
+  const total = files.length
+  let done = 0
+  let failed = 0
 
-  if (total === 0) {
-    onProgress({ current, total, percentage: 100 })
-    return
-  }
-
-  const reportProgress = (fraction: number) => {
-    onProgress({
-      current,
+  const reportProgress = () => {
+    options.onProgress?.(done, total, failed)
+    legacyOnProgress?.({
+      current: done,
       total,
-      percentage: Math.min(100, Math.floor(((current + fraction) / total) * 100)),
+      percentage: total === 0 ? 100 : Math.min(100, Math.floor((done / total) * 100)),
     })
   }
 
-  for (const surah of surahs) {
-    for (const ayah of surah.ayahs) {
-      if (!ayah.audio) {
-        throw new Error(`Missing audio URL for surah ${surah.number}, ayah ${ayah.numberInSurah}`)
-      }
-      await ensureAudioInternal(ayah.audio, surah.number, ayah.numberInSurah, reportProgress)
-      current++
-      reportProgress(0)
+  reportProgress()
+  for (const file of files) {
+    if (options.shouldCancel?.()) return { done, total, failed }
+    while (options.shouldPause?.()) {
+      if (options.shouldCancel?.()) return { done, total, failed }
+      await new Promise((resolve) => window.setTimeout(resolve, 150))
     }
+    if (options.shouldCancel?.()) return { done, total, failed }
+
+    try {
+      if (await isAudioCached(file.surah, file.ayah)) {
+        done++
+      } else {
+        if (!file.audio) {
+          throw new Error(`Missing audio URL for surah ${file.surah}, ayah ${file.ayah}`)
+        }
+        await ensureAudioInternal(file.audio, file.surah, file.ayah)
+        done++
+      }
+    } catch (err) {
+      console.error('[audioCache] failed', file, err)
+      failed++
+    }
+    reportProgress()
   }
+
+  return { done, total, failed }
 }

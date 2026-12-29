@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
 import { fetchSurahList } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
-import { downloadAllAudio, isAudioCached, type AudioDownloadProgress } from '../offline/audioCache'
+import { downloadAllAudio } from '../offline/audioCache'
 import type { Surah } from '../types'
 
 function toArabicNum(n: number): string {
@@ -32,19 +32,32 @@ const MODE_TITLES: Record<string, string> = {
   tasmee: 'التسميع',
 }
 
+type AudioDownloadStatus = 'idle' | 'downloading' | 'paused' | 'done' | 'error'
+
+interface AudioDownloadState {
+  status: AudioDownloadStatus
+  done: number
+  total: number
+  failed: number
+  error: string | null
+}
+
 export default function SurahList() {
   const { mode = 'listen' } = useParams()
   const [surahs, setSurahs] = useState<Surah[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [audioDownloadStatus, setAudioDownloadStatus] = useState<'idle' | 'downloading' | 'complete'>('idle')
-  const [audioProgress, setAudioProgress] = useState<AudioDownloadProgress>({
-    current: 0,
+  const [audioDownload, setAudioDownload] = useState<AudioDownloadState>({
+    status: 'idle',
+    done: 0,
     total: 0,
-    percentage: 0,
+    failed: 0,
+    error: null,
   })
-  const [audioDownloadError, setAudioDownloadError] = useState<string | null>(null)
+  const pauseRef = useRef(false)
+  const cancelRef = useRef(false)
+  const downloadActiveRef = useRef(false)
 
   useEffect(() => {
     fetchSurahList()
@@ -54,28 +67,57 @@ export default function SurahList() {
   }, [])
 
   useEffect(() => {
-    let cancelled = false
-    isAudioCached(1, 1)
-      .then((cached) => {
-        if (cancelled) return
-        setAudioDownloadStatus(cached ? 'complete' : 'idle')
-      })
-      .catch(() => {
-        if (!cancelled) setAudioDownloadError('تعذر التحقق من ملفات الصوت المحفوظة.')
-      })
-    return () => { cancelled = true }
+    cancelRef.current = false
+    return () => {
+      cancelRef.current = true
+      pauseRef.current = false
+    }
   }, [])
 
-  const handleDownloadAudio = async () => {
-    setAudioDownloadError(null)
-    setAudioDownloadStatus('downloading')
-    setAudioProgress({ current: 0, total: 0, percentage: 0 })
+  const startAudioDownload = async () => {
+    if (downloadActiveRef.current) return
+    downloadActiveRef.current = true
+    cancelRef.current = false
+    pauseRef.current = false
+    setAudioDownload({
+      status: 'downloading',
+      done: 0,
+      total: 0,
+      failed: 0,
+      error: null,
+    })
     try {
-      await downloadAllAudio(surahs, setAudioProgress)
-      setAudioDownloadStatus('complete')
-    } catch {
-      setAudioDownloadStatus('idle')
-      setAudioDownloadError('تعذر تحميل الصوت. تحقق من الاتصال وحاول مرة أخرى.')
+      const result = await downloadAllAudio({
+        onProgress: (done, total, failed) => {
+          if (cancelRef.current) return
+          setAudioDownload((current) => ({ ...current, done, total, failed }))
+        },
+        shouldPause: () => pauseRef.current,
+        shouldCancel: () => cancelRef.current,
+      })
+      if (cancelRef.current) return
+      setAudioDownload({ ...result, status: 'done', error: null })
+    } catch (downloadError) {
+      if (cancelRef.current) return
+      setAudioDownload((current) => ({
+        ...current,
+        status: 'error',
+        error: downloadError instanceof Error ? downloadError.message : String(downloadError),
+      }))
+    } finally {
+      downloadActiveRef.current = false
+    }
+  }
+
+  const handleDownloadAudio = () => {
+    if (audioDownload.status === 'downloading') {
+      pauseRef.current = true
+      setAudioDownload((current) => ({ ...current, status: 'paused' }))
+    } else if (audioDownload.status === 'paused') {
+      pauseRef.current = false
+      setAudioDownload((current) => ({ ...current, status: 'downloading' }))
+    } else {
+      void startAudioDownload()
     }
   }
 
@@ -95,6 +137,28 @@ export default function SurahList() {
 
   const isSearching = query.trim().length > 0
   const meta = MODE_TITLES[mode] || MODE_TITLES.listen
+  const audioPercentage =
+    audioDownload.total === 0
+      ? 0
+      : Math.min(100, Math.floor((audioDownload.done / audioDownload.total) * 100))
+  const audioDownloadSucceeded =
+    audioDownload.status === 'done' &&
+    audioDownload.failed === 0 &&
+    audioDownload.done === audioDownload.total
+  const audioButtonLabel =
+    audioDownload.status === 'downloading'
+      ? 'إيقاف مؤقت'
+      : audioDownload.status === 'paused'
+        ? 'متابعة التحميل'
+        : audioDownloadSucceeded
+          ? 'تم تحميل الصوت بنجاح'
+          : audioDownload.status === 'done' && audioDownload.failed > 0
+            ? `تعذر تحميل بعض الملفات (${toArabicNum(audioDownload.failed)}) — اضغط للمتابعة`
+            : audioDownload.status === 'done'
+              ? 'متابعة التحميل'
+              : audioDownload.status === 'error'
+                ? 'إعادة المحاولة'
+                : 'تحميل الصوت'
 
   if (loading) {
     return (
@@ -152,42 +216,39 @@ export default function SurahList() {
               <button
                 type="button"
                 onClick={handleDownloadAudio}
-                disabled={audioDownloadStatus === 'downloading' || surahs.length === 0}
+                disabled={
+                  surahs.length === 0 ||
+                  audioDownloadSucceeded
+                }
                 className="mt-2 px-4 py-2 rounded-lg bg-accent text-accent-fg text-sm font-bold hover:opacity-90 disabled:opacity-50 transition"
               >
-                {audioDownloadStatus === 'complete' ? 'إعادة التحميل' : 'تحميل الصوت'}
+                {audioButtonLabel}
               </button>
             )}
-            {audioDownloadStatus === 'downloading' && (
+            {Capacitor.isNativePlatform() && audioDownload.total > 0 && (
               <div className="mt-2" aria-live="polite">
                 <div
-                  className="h-1.5 bg-border rounded-full overflow-hidden"
+                  className="h-1.5 bg-surface-2 rounded-full overflow-hidden"
                   role="progressbar"
                   aria-valuemin={0}
                   aria-valuemax={100}
-                  aria-valuenow={audioProgress.percentage}
+                  aria-valuenow={audioPercentage}
                 >
                   <div
                     className="h-full bg-accent transition-all"
-                    style={{ width: `${audioProgress.percentage}%` }}
+                    style={{ width: `${audioPercentage}%` }}
                   />
                 </div>
                 <p className="text-xs text-muted mt-1">
-                  جاري تحميل الصوت... {audioProgress.percentage}%
-                </p>
-                <p className="text-xs text-muted">
-                  تم تحميل {audioProgress.current} من {audioProgress.total} آية
+                  {audioDownload.status === 'paused' ? 'متوقف مؤقتاً — ' : 'جار التحميل… '}
+                  {toArabicNum(audioPercentage)}% ({toArabicNum(audioDownload.done)}/
+                  {toArabicNum(audioDownload.total)})
                 </p>
               </div>
             )}
-            {audioDownloadStatus === 'complete' && (
-              <p className="text-xs text-muted mt-2" aria-live="polite">
-                تم تحميل الصوت بنجاح
-              </p>
-            )}
-            {audioDownloadError && (
+            {audioDownload.status === 'error' && (
               <p className="text-xs text-muted mt-2" role="alert">
-                {audioDownloadError}
+                تعذر تحميل الصوت: {audioDownload.error}
               </p>
             )}
           </div>

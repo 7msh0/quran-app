@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { fetchSurah } from '../api'
 import ThemeToggle from '../components/ThemeToggle'
@@ -50,6 +50,38 @@ const TRACK_ERRORS: Record<string, string> = {
   'model-error': 'تعذر تحميل نموذج التعرف الصوتي دون اتصال. تحقق من ملفات التطبيق وحاول مرة أخرى.',
   error: 'حدث خطأ في التعرف على الصوت. حاول مرة أخرى.',
 }
+
+const RecogDebugOverlay = memo(function RecogDebugOverlay() {
+  const [lines, setLines] = useState<string[]>(() => window.__recogDebug?.slice(-15) ?? [])
+  const [visible, setVisible] = useState(true)
+
+  useEffect(() => {
+    if (!visible) return
+    const refresh = () => setLines(window.__recogDebug?.slice(-15) ?? [])
+    refresh()
+    const interval = window.setInterval(refresh, 500)
+    return () => window.clearInterval(interval)
+  }, [visible])
+
+  if (!visible) return null
+
+  return (
+    <div
+      className="fixed bottom-2 left-2 right-2 z-50 max-h-40 overflow-auto rounded bg-black/80 p-2 text-white text-[10px] font-mono"
+      dir="ltr"
+    >
+      <button
+        type="button"
+        onClick={() => setVisible(false)}
+        className="float-right ml-2"
+        aria-label="إخفاء"
+      >
+        ×
+      </button>
+      <div className="whitespace-pre-wrap break-words">{lines.join('\n')}</div>
+    </div>
+  )
+})
 
 export default function SurahReader() {
   const { mode = 'listen', number } = useParams()
@@ -748,6 +780,7 @@ export default function SurahReader() {
           </div>
         </div>
       )}
+      {(mode === 'track' || mode === 'tasmee') && <RecogDebugOverlay />}
     </div>
   )
 }
