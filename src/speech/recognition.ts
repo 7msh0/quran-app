@@ -92,9 +92,32 @@ export function createRecognition(
   onError?: (error: unknown) => void,
   onProgress: (fraction: number) => void = () => undefined,
 ): RecognitionSession {
-  if (!Capacitor.isNativePlatform()) {
-    return createWebRecognition(onResult, onError)
-  }
+  const globalCap = (window as Window & {
+    Capacitor?: {
+      isNativePlatform?: () => boolean
+      getPlatform?: () => string
+    }
+  }).Capacitor
+  const capacitorIsNative = Capacitor.isNativePlatform()
+  const capacitorPlatform = Capacitor.getPlatform()
+  const globalIsNative = globalCap?.isNativePlatform?.()
+  const globalPlatform = globalCap?.getPlatform?.()
+  const isNative =
+    capacitorIsNative ||
+    capacitorPlatform === 'android' ||
+    capacitorPlatform === 'ios' ||
+    globalIsNative === true ||
+    globalPlatform === 'android' ||
+    globalPlatform === 'ios'
+  console.log('[recognition] platform', {
+    isNativePlatform: capacitorIsNative,
+    getPlatform: capacitorPlatform,
+    globalIsNative,
+    globalPlatform,
+    origin: window.location.origin,
+    isNative,
+  })
+  if (!isNative) return createWebRecognition(onResult, onError)
 
   return createNativeRecognition(onResult, onError, onProgress)
 }
@@ -118,6 +141,7 @@ function createWebRecognition(
   }
 
   const start = async () => {
+    console.log('[recognition] WEB branch start')
     if (stopped) return
     const RecognitionConstructor =
       window.SpeechRecognition || window.webkitSpeechRecognition
@@ -187,6 +211,7 @@ function createNativeRecognition(
   onError?: (error: unknown) => void,
   onProgress: (fraction: number) => void = () => undefined,
 ): RecognitionSession {
+  console.log('[recognition] native branch MODEL_URL=', MODEL_URL, 'origin=', window.location.origin)
   let stopped = false
   let stream: MediaStream | null = null
   let audioContext: AudioContext | null = null
@@ -241,7 +266,16 @@ function createNativeRecognition(
       }
 
       await audioReady
-      const { engine, model } = await loadModel()
+      console.log('[recognition] native loadModel begin', MODEL_URL, Date.now())
+      let loadedModel: { engine: Engine; model: Model }
+      try {
+        loadedModel = await loadModel()
+        console.log('[recognition] native loadModel done', Date.now())
+      } catch (err) {
+        console.error('[recognition] native loadModel failed', err)
+        throw err
+      }
+      const { engine, model } = loadedModel
       if (stopped || !audioContext || !stream) {
         cleanup()
         return

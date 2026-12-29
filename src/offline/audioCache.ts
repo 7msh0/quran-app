@@ -26,18 +26,6 @@ function isMissingFileError(error: unknown): boolean {
   )
 }
 
-function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message
-  if (typeof error === 'object' && error !== null && 'message' in error) {
-    return String(error.message)
-  }
-  try {
-    return JSON.stringify(error) ?? String(error)
-  } catch {
-    return String(error)
-  }
-}
-
 async function getCachedAudioUrl(path: string): Promise<string> {
   if (Capacitor.isNativePlatform()) {
     const { uri } = await Filesystem.getUri({ path, directory: Directory.Data })
@@ -61,9 +49,12 @@ export async function isAudioCached(surah: number, ayah: number): Promise<boolea
   try {
     await Filesystem.stat({ path: getAudioPath(surah, ayah), directory: Directory.Data })
     return true
-  } catch (error) {
-    if (isMissingFileError(error)) return false
-    throw error
+  } catch (err) {
+    console.error('[audioCache] failed', err)
+    if (isMissingFileError(err)) return false
+    throw new Error(`تعذر تحميل الصوت: ${err instanceof Error ? err.message : String(err)}`, {
+      cause: err,
+    })
   }
 }
 
@@ -87,13 +78,23 @@ async function ensureAudioInternal(
       onFileProgress?.(Math.min(1, progress.bytes / progress.contentLength))
     })
     try {
-      await Filesystem.downloadFile({
+      console.log('[audioCache] downloading', remoteUrl)
+      const directory = path.slice(0, path.lastIndexOf('/'))
+      await Filesystem.mkdir({
+        path: directory,
+        directory: Directory.Data,
+        recursive: true,
+      }).catch(() => {})
+      const downloadOptions = {
         url: remoteUrl,
         path,
         directory: Directory.Data,
         recursive: true,
         progress: true,
-      })
+        replace: true,
+      }
+      await Filesystem.downloadFile(downloadOptions)
+      console.log('[audioCache] downloaded', path)
       return getCachedAudioUrl(path)
     } finally {
       await progressListener.remove()
@@ -103,9 +104,10 @@ async function ensureAudioInternal(
   inFlightDownloads.set(path, download)
   try {
     return await download
-  } catch (error) {
-    throw new Error(`Failed to cache audio for surah ${surah}, ayah ${ayah}: ${getErrorMessage(error)}`, {
-      cause: error,
+  } catch (err) {
+    console.error('[audioCache] failed', err)
+    throw new Error(`تعذر تحميل الصوت: ${err instanceof Error ? err.message : String(err)}`, {
+      cause: err,
     })
   } finally {
     if (inFlightDownloads.get(path) === download) inFlightDownloads.delete(path)
@@ -120,9 +122,12 @@ export async function ensureAudio(remoteUrl: string, surah: number, ayah: number
 export async function clearAudioCache(): Promise<void> {
   try {
     await Filesystem.stat({ path: AUDIO_DIRECTORY, directory: Directory.Data })
-  } catch (error) {
-    if (isMissingFileError(error)) return
-    throw error
+  } catch (err) {
+    console.error('[audioCache] failed', err)
+    if (isMissingFileError(err)) return
+    throw new Error(`تعذر تحميل الصوت: ${err instanceof Error ? err.message : String(err)}`, {
+      cause: err,
+    })
   }
   await Filesystem.rmdir({
     path: AUDIO_DIRECTORY,
