@@ -2,20 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { createSpeechMonitor } from 'monosklet/singlethread'
 import { createVoskletMonoWorker } from 'monosklet/worker'
 
-const MODEL_URL = '/models/vosk-model-ar-mgb2-0.4.tar'
-
-declare global {
-  interface Window {
-    __recogDebug?: string[]
-  }
-}
-
-function pushDebug(msg: string): void {
-  const lines = window.__recogDebug ?? (window.__recogDebug = [])
-  lines.push(`${Math.floor(performance.now())}: ${msg}`)
-  if (lines.length > 40) lines.splice(0, lines.length - 40)
-  console.log(msg)
-}
+const MODEL_URL = '/models/vosk-model-small-ar-tn-0.1-linto.tar'
 
 type Engine = Awaited<ReturnType<typeof createVoskletMonoWorker>>
 type Model = Awaited<ReturnType<Engine['loadModel']>>
@@ -76,15 +63,8 @@ let enginePromise: Promise<Engine> | null = null
 let modelPromise: Promise<{ engine: Engine; model: Model }> | null = null
 
 function loadModel(): Promise<{ engine: Engine; model: Model }> {
-  if (modelPromise) {
-    pushDebug('[recognition] model reused from cache')
-    return modelPromise
-  }
+  if (modelPromise) return modelPromise
 
-  const startedAt = performance.now()
-  pushDebug(
-    `[recognition] model load begin ${MODEL_URL} fetch=${new URL(MODEL_URL, window.location.href).href}`,
-  )
   if (!enginePromise) {
     enginePromise = createVoskletMonoWorker().catch((error: unknown) => {
       enginePromise = null
@@ -96,19 +76,13 @@ function loadModel(): Promise<{ engine: Engine; model: Model }> {
     .then(async (engine) => {
       const model = await engine.loadModel({
         url: MODEL_URL,
-        id: 'vosk-model-ar-mgb2-0.4',
+        id: 'vosk-model-small-ar-tn-0.1-linto-android',
         storagePath: 'Arabic',
       })
-      pushDebug(
-        `[recognition] loadModel done (${Math.round(performance.now() - startedAt)} ms)`,
-      )
       return { engine, model }
     })
     .catch((error: unknown) => {
       modelPromise = null
-      const message = error instanceof Error ? error.message : String(error)
-      pushDebug(`[recognition] loadModel failed ${message}`)
-      console.error('[recognition] native loadModel failed', error)
       throw new OfflineModelLoadError(error)
     })
 
@@ -137,15 +111,6 @@ export function createRecognition(
     globalIsNative === true ||
     globalPlatform === 'android' ||
     globalPlatform === 'ios'
-  const platformInfo = {
-    platform: capacitorPlatform,
-    isNativePlatform: capacitorIsNative,
-    getPlatform: capacitorPlatform,
-    origin: window.location.origin,
-    isNative,
-  }
-  pushDebug(`[recognition] createRecognition ${JSON.stringify(platformInfo)}`)
-  pushDebug(`[recognition] branch ${isNative ? 'NATIVE' : 'WEB'}`)
   if (!isNative) return createWebRecognition(onResult, onError)
 
   return createNativeRecognition(onResult, onError, onProgress)
@@ -170,7 +135,6 @@ function createWebRecognition(
   }
 
   const start = async () => {
-    pushDebug('[recognition] web speech start')
     if (stopped) return
     const RecognitionConstructor =
       window.SpeechRecognition || window.webkitSpeechRecognition
@@ -195,7 +159,6 @@ function createWebRecognition(
         onResult({ transcript, isFinal: lastResult?.isFinal ?? false })
       }
       recognition.onerror = (event) => {
-        pushDebug(`[recognition] web speech onerror ${event.error}`)
         if (event.error === 'no-speech' || event.error === 'aborted') return
         if (event.error === 'not-allowed') {
           onError?.('denied')
@@ -241,7 +204,6 @@ function createNativeRecognition(
   onError?: (error: unknown) => void,
   onProgress: (fraction: number) => void = () => undefined,
 ): RecognitionSession {
-  pushDebug(`[recognition] native MODEL_URL=${MODEL_URL}`)
   let stopped = false
   let stream: MediaStream | null = null
   let audioContext: AudioContext | null = null
@@ -296,9 +258,6 @@ function createNativeRecognition(
       }
 
       await audioReady
-      pushDebug(
-        '[recognition] monosklet local assets: worker.js, runtime/Vosklet.single.js, runtime/Vosklet.single.wasm',
-      )
       const { engine, model } = await loadModel()
       if (stopped || !audioContext || !stream) {
         cleanup()

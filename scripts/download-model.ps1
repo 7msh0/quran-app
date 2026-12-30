@@ -3,11 +3,12 @@ $ProgressPreference = 'SilentlyContinue'
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $modelsDirectory = Join-Path $projectRoot 'public\models'
-$archivePath = Join-Path $modelsDirectory 'vosk-model-ar-mgb2-0.4.tar'
-$modelUrl = 'https://alphacephei.com/vosk/models/vosk-model-ar-mgb2-0.4.zip'
+$archivePath = Join-Path $modelsDirectory 'vosk-model-small-ar-tn-0.1-linto.tar'
+$modelUrl = 'https://huggingface.co/linagora/linto-asr-ar-tn-0.1/resolve/main/android-model.zip'
 
 if (Test-Path -LiteralPath $archivePath) {
     Write-Output "Model archive already exists: $archivePath"
+    Write-Output "Final tar size: $((Get-Item -LiteralPath $archivePath).Length) bytes"
     exit 0
 }
 
@@ -22,7 +23,7 @@ try {
     New-Item -ItemType Directory -Path $modelsDirectory -Force | Out-Null
     New-Item -ItemType Directory -Path $extractDirectory -Force | Out-Null
 
-    & $curlCommand.Source -L --fail --output $zipPath $modelUrl
+    & $curlCommand.Source -L --fail --progress-bar --output $zipPath $modelUrl
     if ($LASTEXITCODE -ne 0) {
         throw "curl.exe failed with exit code $LASTEXITCODE."
     }
@@ -34,13 +35,14 @@ try {
         throw "Expected one extracted model directory; found $($modelDirectories.Count)."
     }
 
-    & $tarCommand.Source -cf $temporaryTarPath -C $extractDirectory $modelDirectories[0].Name
+    & $tarCommand.Source -cf $temporaryTarPath -C $modelDirectories[0].FullName .
     if ($LASTEXITCODE -ne 0) {
         throw "tar.exe failed with exit code $LASTEXITCODE."
     }
 
     Move-Item -LiteralPath $temporaryTarPath -Destination $archivePath
     Write-Output "Created model archive: $archivePath"
+    Write-Output "Final tar size: $((Get-Item -LiteralPath $archivePath).Length) bytes"
 }
 finally {
     if (Test-Path -LiteralPath $temporaryDirectory) {
