@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { fetchSurah } from '../api'
@@ -50,6 +51,9 @@ const TRACK_ERRORS: Record<string, string> = {
   'model-error': 'تعذر تحميل نموذج التعرف الصوتي دون اتصال. تحقق من ملفات التطبيق وحاول مرة أخرى.',
   error: 'حدث خطأ في التعرف على الصوت. حاول مرة أخرى.',
 }
+
+const ADVANCE_DELAY_MS = Capacitor.isNativePlatform() ? 100 : 800
+const TASMEE_REVEAL_MS = Capacitor.isNativePlatform() ? 200 : 1500
 
 export default function SurahReader() {
   const { mode = 'listen', number } = useParams()
@@ -253,7 +257,13 @@ export default function SurahReader() {
 
   // ------ Tracking (per-ayah session) ------
   const startTrackingForAyah = (ayahNum: number) => {
-    recognitionRef.current?.stop()
+    const isNative = Capacitor.isNativePlatform()
+    if (isNative) {
+      if (recognitionRef.current) return
+    } else {
+      recognitionRef.current?.stop()
+      recognitionRef.current = null
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setTrackStatus('unsupported')
       return
@@ -280,9 +290,11 @@ export default function SurahReader() {
     }
     recognition = createRecognition(
       ({ transcript, isFinal }) => {
-        if (!isFinal || !isTrackingRef.current) return
-        if (currentAyahRef.current !== ayahNum) return
-        if (transcript.trim()) handleTranscriptForAyah(transcript, ayahNum)
+        if (!isTrackingRef.current) return
+        const activeAyahNum = isNative ? currentAyahRef.current : ayahNum
+        if (activeAyahNum === null || currentAyahRef.current !== activeAyahNum) return
+        if (!isNative && !isFinal) return
+        if (transcript.trim()) handleTranscriptForAyah(transcript, activeAyahNum)
       },
       handleRecognitionError,
     )
@@ -344,7 +356,7 @@ export default function SurahReader() {
           } else {
             stopTracking()
           }
-        }, 1500)
+        }, TASMEE_REVEAL_MS)
         return
       }
       setTimeout(() => {
@@ -353,25 +365,11 @@ export default function SurahReader() {
 
         const next = targetAyah + 1
         if (next <= surah.numberOfAyahs) {
-          switchingRef.current = true
-          recognitionRef.current?.stop?.()
-          recognitionRef.current = null
-          currentAyahRef.current = next
-          setCurrentAyah(next)
-          setMatchCount(0)
-          matchCountRef.current = 0
-          setLastTranscript('')
-
-          setTimeout(() => {
-            switchingRef.current = false
-            if (isTrackingRef.current) {
-              startTrackingForAyah(next)
-            }
-          }, 250)
+          switchTrackAyah(next)
         } else {
           stopTracking()
         }
-      }, 800)
+      }, ADVANCE_DELAY_MS)
     } else {
       if (pauseTimerRef.current) {
         window.clearTimeout(pauseTimerRef.current)
@@ -421,20 +419,23 @@ export default function SurahReader() {
 
   const switchTrackAyah = (newAyah: number) => {
     if (!surah) return
+    const isNative = Capacitor.isNativePlatform()
     if (pauseTimerRef.current) {
       window.clearTimeout(pauseTimerRef.current)
       pauseTimerRef.current = null
     }
-    switchingRef.current = true
-    recognitionRef.current?.stop?.()
-    recognitionRef.current = null
+    switchingRef.current = !isNative
+    if (!isNative) {
+      recognitionRef.current?.stop?.()
+      recognitionRef.current = null
+    }
     currentAyahRef.current = newAyah
     setCurrentAyah(newAyah)
     setMatchCount(0)
     matchCountRef.current = 0
     setLastTranscript('')
 
-    if (isTrackingRef.current) {
+    if (isTrackingRef.current && !isNative) {
       setTimeout(() => {
         switchingRef.current = false
         if (isTrackingRef.current) {

@@ -1,12 +1,11 @@
 import { Capacitor } from '@capacitor/core'
-import { createSpeechMonitor } from 'monosklet/singlethread'
-import { createVoskletMonoWorker } from 'monosklet/worker'
+import { createVoskletMono } from 'monosklet/singlethread'
 
 const MODEL_URL = '/models/vosk-model-small-ar-tn-0.1-linto.tar'
 
-type Engine = Awaited<ReturnType<typeof createVoskletMonoWorker>>
+type Engine = Awaited<ReturnType<typeof createVoskletMono>>
 type Model = Awaited<ReturnType<Engine['loadModel']>>
-type SpeechMonitor = ReturnType<typeof createSpeechMonitor>
+type StreamingRecognizer = Awaited<ReturnType<Model['createRecognizer']>>
 
 interface WebSpeechRecognitionResult {
   readonly 0: { readonly transcript: string }
@@ -66,7 +65,7 @@ function loadModel(): Promise<{ engine: Engine; model: Model }> {
   if (modelPromise) return modelPromise
 
   if (!enginePromise) {
-    enginePromise = createVoskletMonoWorker().catch((error: unknown) => {
+    enginePromise = createVoskletMono().catch((error: unknown) => {
       enginePromise = null
       throw error
     })
@@ -92,7 +91,7 @@ function loadModel(): Promise<{ engine: Engine; model: Model }> {
 export function createRecognition(
   onResult: (result: RecognitionResult) => void,
   onError?: (error: unknown) => void,
-  onProgress: (fraction: number) => void = () => undefined,
+  _onProgress: (fraction: number) => void = () => undefined,
 ): RecognitionSession {
   const globalCap = (window as Window & {
     Capacitor?: {
@@ -113,7 +112,7 @@ export function createRecognition(
     globalPlatform === 'ios'
   if (!isNative) return createWebRecognition(onResult, onError)
 
-  return createNativeRecognition(onResult, onError, onProgress)
+  return createNativeRecognition(onResult, onError)
 }
 
 function createWebRecognition(
@@ -202,16 +201,46 @@ function createWebRecognition(
 function createNativeRecognition(
   onResult: (result: RecognitionResult) => void,
   onError?: (error: unknown) => void,
-  onProgress: (fraction: number) => void = () => undefined,
 ): RecognitionSession {
   let stopped = false
   let stream: MediaStream | null = null
   let audioContext: AudioContext | null = null
   let source: MediaStreamAudioSourceNode | null = null
   let transferer: AudioWorkletNode | null = null
-  let monitor: SpeechMonitor | null = null
-  let accumulatedTranscript = ''
+  let recognizer: StreamingRecognizer | null = null
   let transcriptionQueue: Promise<void> = Promise.resolve()
+  let emittedFinalResultCount = 0
+
+  const getEventText = (event: Event, includePartial: boolean): string => {
+    const detail = (event as CustomEvent<unknown>).detail
+    const payload =
+      detail !== null && typeof detail === 'object'
+        ? (detail as { text?: unknown; partial?: unknown })
+        : null
+    return String(
+      payload?.text ??
+        (includePartial ? payload?.partial : undefined) ??
+        detail ??
+        '',
+    )
+  }
+
+  const handlePartialResult = (event: Event) => {
+    if (stopped) return
+    const transcript = getEventText(event, true)
+    if (!transcript) return
+    console.log('[recognition] partial', transcript)
+    onResult({ transcript, isFinal: false })
+  }
+
+  const handleFinalResult = (event: Event) => {
+    if (stopped) return
+    const transcript = getEventText(event, false)
+    if (!transcript) return
+    emittedFinalResultCount += 1
+    console.log('[recognition] segment final', transcript)
+    onResult({ transcript, isFinal: true })
+  }
 
   const cleanup = () => {
     if (transferer) {
@@ -223,10 +252,21 @@ function createNativeRecognition(
     source = null
     stream?.getTracks().forEach((track) => track.stop())
     stream = null
-    monitor?.stop()
-    monitor = null
+    if (recognizer) {
+      const activeRecognizer = recognizer
+      recognizer = null
+      activeRecognizer.raw?.removeEventListener?.('partialResult', handlePartialResult)
+      activeRecognizer.raw?.removeEventListener?.('result', handleFinalResult)
+      void activeRecognizer.cancel().catch((error: unknown) => {
+        console.error('[recognition] error', error)
+        onError?.(error)
+      })
+    }
     if (audioContext && audioContext.state !== 'closed') {
-      void audioContext.close().catch((error: unknown) => onError?.(error))
+      void audioContext.close().catch((error: unknown) => {
+        console.error('[recognition] error', error)
+        onError?.(error)
+      })
     }
     audioContext = null
   }
@@ -235,6 +275,7 @@ function createNativeRecognition(
     if (stopped) return
     stopped = true
     cleanup()
+    console.error('[recognition] error', error)
     onError?.(error)
   }
 
@@ -264,46 +305,46 @@ function createNativeRecognition(
         return
       }
 
+      recognizer = await model.createRecognizer({ sampleRate: audioContext.sampleRate })
+      if (stopped || !audioContext || !stream) {
+        cleanup()
+        return
+      }
+      recognizer.raw?.addEventListener?.('partialResult', handlePartialResult)
+      recognizer.raw?.addEventListener?.('result', handleFinalResult)
+      console.log('[recognition] streaming recognizer created')
+
       source = audioContext.createMediaStreamSource(stream)
-      transferer = await engine.createTransferer(audioContext, 128 * 15)
+      transferer = await engine.createTransferer(audioContext, 128 * 4)
       if (stopped || !audioContext) {
         cleanup()
         return
       }
 
-      const createMonitor = (): SpeechMonitor =>
-        createSpeechMonitor({
-          speechThreshold: 0.015,
-          stopAfterSpoken: 250,
-          onAutoStop: (blocks) => {
-            if (stopped || !audioContext || blocks.length === 0) return
-            const sampleRate = audioContext.sampleRate
-            monitor = createMonitor()
-            transcriptionQueue = transcriptionQueue
-              .then(async () => {
-                const { text } = await model.transcribe(blocks, {
-                  sampleRate,
-                  onProgress,
-                })
-                const transcript = text.trim()
-                if (stopped || !transcript) return
-                const words = `${accumulatedTranscript} ${transcript}`
-                  .trim()
-                  .split(/\s+/)
-                accumulatedTranscript = words.slice(-100).join(' ')
-                onResult({ transcript: accumulatedTranscript, isFinal: true })
-              })
-              .catch(reportError)
-          },
-        })
-
-      monitor = createMonitor()
       transferer.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        monitor?.push(event.data)
+        transcriptionQueue = transcriptionQueue
+          .then(async () => {
+            if (stopped || !recognizer) return
+            const activeRecognizer = recognizer
+            const previousFinalResultCount = emittedFinalResultCount
+            const segment = await activeRecognizer.accept(event.data)
+            const transcript = segment.trim()
+            if (
+              !stopped &&
+              transcript &&
+              emittedFinalResultCount === previousFinalResultCount
+            ) {
+              console.log('[recognition] segment final', transcript)
+              onResult({ transcript, isFinal: true })
+            }
+          })
+          .catch(reportError)
       }
       source.connect(transferer)
     } catch (error) {
+      stopped = true
       cleanup()
+      console.error('[recognition] error', error)
       throw error
     }
   }
