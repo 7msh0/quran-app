@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Capacitor } from '@capacitor/core'
 import { fetchSurahList } from '../api'
-import ThemeToggle from '../components/ThemeToggle'
 import { downloadAllAudio } from '../offline/audioCache'
 import type { Surah } from '../types'
 
@@ -202,7 +201,7 @@ export default function SurahList() {
             <div className="text-center">
               <div className="text-fg font-bold text-base">{meta}</div>
             </div>
-            <ThemeToggle />
+            <div className="w-10" />
           </div>
           <div className="pb-3">
             <input

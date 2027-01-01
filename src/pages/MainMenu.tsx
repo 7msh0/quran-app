@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import ThemeToggle from '../components/ThemeToggle'
 
 const MODES = [
   {
@@ -56,32 +55,32 @@ export default function MainMenu() {
         <div className="max-w-2xl mx-auto px-4 h-14 flex items-center justify-between">
           <div className="w-10" />
           <h1 className="quran-text text-xl text-fg">القرآن الكريم</h1>
-          <ThemeToggle />
+          <div className="w-10" />
         </div>
       </header>
 
-      <main className="flex-1 flex flex-col max-w-2xl mx-auto w-full px-4 py-3 min-h-0">
+      <main className="flex-1 flex flex-col max-w-2xl mx-auto w-full px-4 py-2 min-h-0">
         <div className="flex-1 flex flex-col justify-center min-h-0">
-          <div className="text-center mb-6 opacity-0 animate-[fadeUp_0.5s_ease-out_forwards]">
-            <p className="quran-text text-2xl text-fg leading-relaxed">
+          <div className="text-center mb-4 opacity-0 animate-[fadeUp_0.5s_ease-out_forwards]">
+            <p className="quran-text text-xl text-fg leading-relaxed">
               بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ
             </p>
-            <p className="text-xs text-muted mt-3">اختر وضع الاستخدام</p>
+            <p className="text-xs text-muted mt-2">اختر وضع الاستخدام</p>
           </div>
 
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             {MODES.map((m, i) => (
               <Link
                 key={m.id}
                 to={`/list/${m.id}`}
                 style={{ animationDelay: `${150 + i * 100}ms` }}
-                className="group flex items-center gap-4 p-4 rounded-2xl bg-surface border border-border hover:border-accent/50 hover:bg-surface-2 transition-all duration-300 opacity-0 animate-[fadeUp_0.5s_ease-out_forwards]"
+                className="group flex items-center gap-3 p-3 rounded-2xl bg-surface border border-border hover:border-accent/50 hover:bg-surface-2 transition-all duration-300 opacity-0 animate-[fadeUp_0.5s_ease-out_forwards]"
               >
-                <div className="w-12 h-12 flex-shrink-0 rounded-full bg-accent/10 border border-accent/25 flex items-center justify-center text-accent group-hover:bg-accent group-hover:text-accent-fg transition-colors duration-300">
+                <div className="w-10 h-10 flex-shrink-0 rounded-full bg-accent/10 border border-accent/25 flex items-center justify-center text-accent group-hover:bg-accent group-hover:text-accent-fg transition-colors duration-300">
                   {m.icon}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <h2 className="text-lg font-bold text-fg mb-0.5">{m.title}</h2>
+                  <h2 className="text-base font-bold text-fg mb-0.5">{m.title}</h2>
                   <p className="text-xs text-muted truncate">{m.subtitle}</p>
                 </div>
                 <svg
@@ -99,10 +98,19 @@ export default function MainMenu() {
         </div>
 
         <footer
-          className="text-center pt-3 pb-1 flex-shrink-0 opacity-0 animate-[fadeUp_0.5s_ease-out_forwards]"
+          className="text-center pt-2 pb-0 flex-shrink-0 opacity-0 animate-[fadeUp_0.5s_ease-out_forwards]"
           style={{ animationDelay: '600ms' }}
         >
           <p className="text-[11px] text-muted">اهداء من فريق فورتكس</p>
+          <a
+            href="https://www.vortexgroupdev.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            dir="ltr"
+            className="inline-block mt-0.5 text-[10px] text-muted hover:text-accent transition-colors"
+          >
+            www.vortexgroupdev.com
+          </a>
         </footer>
       </main>
     </div>

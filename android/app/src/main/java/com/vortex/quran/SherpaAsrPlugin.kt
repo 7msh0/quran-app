@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.SystemClock
+import android.util.Log
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
@@ -39,8 +40,10 @@ class SherpaAsrPlugin : Plugin() {
     private var decodingThread: Thread? = null
     private var hasSpeech = false
     private var lastVoiceAt = 0L
-    private var lastTranscript = ""
+    private var currentTranscript = ""
     private var decodedSampleCount = 0L
+    private var resetGeneration = 0L
+    private var endpointIgnored = false
 
     @PluginMethod
     fun initialize(call: PluginCall) {
@@ -82,6 +85,21 @@ class SherpaAsrPlugin : Plugin() {
         }
     }
 
+    @PluginMethod
+    fun reset(call: PluginCall) {
+        synchronized(stateLock) {
+            resetGeneration++
+            audioBuffer.clear()
+            hasSpeech = false
+            lastVoiceAt = 0L
+            currentTranscript = ""
+            decodedSampleCount = 0L
+            endpointIgnored = false
+        }
+        Log.i(TAG, "[sherpa] reset ayah")
+        call.resolve()
+    }
+
     private fun startRecording(call: PluginCall) {
         if (isRecording) {
             call.resolve()
@@ -112,13 +130,6 @@ class SherpaAsrPlugin : Plugin() {
                     throw IllegalStateException("Unable to initialize the microphone")
                 }
 
-                synchronized(stateLock) {
-                    audioBuffer.clear()
-                    hasSpeech = false
-                    lastVoiceAt = 0L
-                    lastTranscript = ""
-                    decodedSampleCount = 0L
-                }
                 activeRecord.startRecording()
                 audioRecord = activeRecord
                 isRecording = true
@@ -151,13 +162,13 @@ class SherpaAsrPlugin : Plugin() {
                     samples[index] = sample
                     energy += sample * sample
                 }
-                audioBuffer.append(samples)
-
                 val rms = sqrt(energy / count)
-                if (rms >= SILENCE_RMS_THRESHOLD) {
-                    synchronized(stateLock) {
+                synchronized(stateLock) {
+                    audioBuffer.append(samples)
+                    if (rms >= SILENCE_RMS_THRESHOLD) {
                         hasSpeech = true
                         lastVoiceAt = SystemClock.elapsedRealtime()
+                        endpointIgnored = false
                     }
                 }
             }
@@ -178,47 +189,49 @@ class SherpaAsrPlugin : Plugin() {
             }
             if (!isRecording) return
 
-            var endpointText: String? = null
-            synchronized(stateLock) {
-                if (hasSpeech &&
-                    SystemClock.elapsedRealtime() - lastVoiceAt >= ENDPOINT_SILENCE_MS
+            val decodeState = synchronized(stateLock) {
+                val snapshot = audioBuffer.snapshot()
+                val now = SystemClock.elapsedRealtime()
+                if (hasSpeech && !endpointIgnored &&
+                    now - lastVoiceAt >= ENDPOINT_LOG_SILENCE_MS
                 ) {
-                    endpointText = lastTranscript
-                    hasSpeech = false
-                    lastTranscript = ""
-                    decodedSampleCount = 0L
-                    audioBuffer.clear()
+                    endpointIgnored = true
+                    Log.i(TAG, "[sherpa] endpoint ignored")
                 }
+                Triple(
+                    snapshot,
+                    hasSpeech && snapshot.sampleCount > decodedSampleCount,
+                    resetGeneration
+                )
             }
-            endpointText?.takeIf { it.isNotBlank() }?.let { notifyResult(it, true) }
-
-            val snapshot = audioBuffer.snapshot()
-            val shouldDecode = synchronized(stateLock) {
-                hasSpeech && snapshot.sampleCount > decodedSampleCount
-            }
-            if (!shouldDecode) continue
+            if (!decodeState.second) continue
 
             try {
                 val activeRecognizer = recognizer
                     ?: throw IllegalStateException("sherpa-onnx is not initialized")
                 val stream = activeRecognizer.createStream()
                 val text = try {
-                    stream.acceptWaveform(snapshot.samples, SAMPLE_RATE)
+                    stream.acceptWaveform(decodeState.first.samples, SAMPLE_RATE)
                     activeRecognizer.decode(stream)
                     activeRecognizer.getResult(stream).text.trim()
                 } finally {
                     stream.release()
                 }
 
-                var changed = false
+                var transcriptToEmit: String? = null
                 synchronized(stateLock) {
-                    decodedSampleCount = snapshot.sampleCount
-                    if (text != lastTranscript) {
-                        lastTranscript = text
-                        changed = text.isNotBlank()
+                    if (decodeState.third == resetGeneration) {
+                        decodedSampleCount = decodeState.first.sampleCount
+                        if (text.isNotBlank()) {
+                            val mergedTranscript = mergeTranscript(currentTranscript, text)
+                            if (mergedTranscript != currentTranscript) {
+                                currentTranscript = mergedTranscript
+                                transcriptToEmit = currentTranscript
+                            }
+                        }
                     }
                 }
-                if (changed && isRecording) notifyResult(text, false)
+                transcriptToEmit?.takeIf { isRecording }?.let { notifyResult(it, false) }
             } catch (error: Exception) {
                 isRecording = false
                 notifyError(error)
@@ -241,7 +254,7 @@ class SherpaAsrPlugin : Plugin() {
         captureThread = null
         decodingThread = null
 
-        val finalText = synchronized(stateLock) { lastTranscript }
+        val finalText = synchronized(stateLock) { currentTranscript }
         if (finalText.isNotBlank()) notifyResult(finalText, true)
 
         synchronized(this) {
@@ -271,6 +284,8 @@ class SherpaAsrPlugin : Plugin() {
     }
 
     private fun notifyResult(transcript: String, isFinal: Boolean) {
+        val wordCount = transcript.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+        Log.i(TAG, "[sherpa] transcript words count: $wordCount")
         val result = JSObject()
         result.put("transcript", transcript)
         result.put("isFinal", isFinal)
@@ -281,6 +296,25 @@ class SherpaAsrPlugin : Plugin() {
         val result = JSObject()
         result.put("message", error.message ?: "sherpa-onnx recognition failed")
         notifyListeners("onError", result)
+    }
+
+    private fun mergeTranscript(current: String, decoded: String): String {
+        val currentWords = current.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val decodedWords = decoded.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (currentWords.isEmpty()) return decodedWords.joinToString(" ")
+        if (decodedWords.isEmpty()) return current
+
+        val maximumOverlap = minOf(currentWords.size, decodedWords.size)
+        for (overlap in maximumOverlap downTo 1) {
+            val currentStart = currentWords.size - overlap
+            val matches = (0 until overlap).all { index ->
+                currentWords[currentStart + index].equals(decodedWords[index], ignoreCase = true)
+            }
+            if (matches) {
+                return (currentWords + decodedWords.drop(overlap)).joinToString(" ")
+            }
+        }
+        return (currentWords + decodedWords).joinToString(" ")
     }
 
     override fun handleOnDestroy() {
@@ -325,10 +359,11 @@ class SherpaAsrPlugin : Plugin() {
     }
 
     private companion object {
+        const val TAG = "SherpaAsr"
         const val SAMPLE_RATE = 16_000
         const val MAX_BUFFER_SECONDS = 10
         const val DECODE_INTERVAL_MS = 250L
-        const val ENDPOINT_SILENCE_MS = 1_000L
+        const val ENDPOINT_LOG_SILENCE_MS = 300L
         const val SILENCE_RMS_THRESHOLD = 0.01
         const val MODEL_ASSET_PATH = "public/models/quran-asr-small/model.int8.onnx"
         const val TOKENS_ASSET_PATH = "public/models/quran-asr-small/tokens.txt"

@@ -2,7 +2,6 @@ import { Capacitor } from '@capacitor/core'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { fetchSurah } from '../api'
-import ThemeToggle from '../components/ThemeToggle'
 import { ensureAudio } from '../offline/audioCache'
 import {
   createRecognition,
@@ -17,7 +16,8 @@ function toArabicNum(n: number): string {
 
 function normalizeWord(s: string): string {
   return s
-    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/\p{M}/gu, '')
+    .replace(/[\u0640\u06D6-\u06ED\u08D3-\u08FF\u0610-\u061A\u06DD\u06DE\u200C-\u200F]/gu, '')
     .replace(/[ٱإأآا]/g, 'ا')
     .replace(/ى/g, 'ي')
     .replace(/ة/g, 'ه')
@@ -286,11 +286,11 @@ export default function SurahReader() {
       }
     }
     recognition = createRecognition(
-      ({ transcript, isFinal }) => {
+      ({ transcript, isFinal, source }) => {
         if (!isTrackingRef.current) return
         const activeAyahNum = isNative ? currentAyahRef.current : ayahNum
         if (activeAyahNum === null || currentAyahRef.current !== activeAyahNum) return
-        if (!isNative && !isFinal) return
+        if (!isNative && !isFinal && source !== 'sherpa-wasm') return
         if (transcript.trim()) handleTranscriptForAyah(transcript, activeAyahNum)
       },
       handleRecognitionError,
@@ -432,6 +432,22 @@ export default function SurahReader() {
     matchCountRef.current = 0
     setLastTranscript('')
 
+    if (isNative && recognitionRef.current) {
+      switchingRef.current = true
+      void recognitionRef.current.reset().then(() => {
+        if (isTrackingRef.current) switchingRef.current = false
+      }).catch((error: unknown) => {
+        if (recognitionRef.current) {
+          recognitionRef.current.stop()
+          recognitionRef.current = null
+        }
+        isTrackingRef.current = false
+        switchingRef.current = false
+        setTrackStatus('error')
+        console.error('[recognition] reset error', error)
+      })
+    }
+
     if (isTrackingRef.current && !isNative) {
       setTimeout(() => {
         switchingRef.current = false
@@ -439,7 +455,7 @@ export default function SurahReader() {
           startTrackingForAyah(newAyah)
         }
       }, 250)
-    } else {
+    } else if (!isNative) {
       switchingRef.current = false
     }
   }
@@ -552,9 +568,7 @@ export default function SurahReader() {
               )}
             </div>
           </div>
-          <div className="flex-shrink-0">
-            <ThemeToggle />
-          </div>
+          <div className="w-10 flex-shrink-0" />
         </div>
       </header>
 
