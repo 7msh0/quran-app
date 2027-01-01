@@ -301,7 +301,8 @@ export default function SurahReader() {
         setTrackStatus('listening')
       }
     }).catch(handleRecognitionError)
-  }
+  } 
+  
 
   const handleTranscriptForAyah = (transcript: string, ayahNum: number) => {
     if (!surah) return
