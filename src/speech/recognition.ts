@@ -1,11 +1,8 @@
-import { Capacitor } from '@capacitor/core'
-import { createVoskletMono } from 'monosklet/singlethread'
-
-const MODEL_URL = '/models/vosk-model-small-ar-tn-0.1-linto.tar'
-
-type Engine = Awaited<ReturnType<typeof createVoskletMono>>
-type Model = Awaited<ReturnType<Engine['loadModel']>>
-type StreamingRecognizer = Awaited<ReturnType<Model['createRecognizer']>>
+import {
+  Capacitor,
+  registerPlugin,
+  type PluginListenerHandle,
+} from '@capacitor/core'
 
 interface WebSpeechRecognitionResult {
   readonly 0: { readonly transcript: string }
@@ -44,11 +41,18 @@ export interface RecognitionSession {
   stop(): void
 }
 
-export class OfflineModelLoadError extends Error {
-  constructor(cause: unknown) {
-    super('Failed to load the bundled offline speech model', { cause })
-    this.name = 'OfflineModelLoadError'
-  }
+interface SherpaAsrPlugin {
+  initialize(): Promise<void>
+  start(): Promise<void>
+  stop(): Promise<void>
+  addListener(
+    eventName: 'onResult',
+    listenerFunc: (result: RecognitionResult) => void,
+  ): Promise<PluginListenerHandle>
+  addListener(
+    eventName: 'onError',
+    listenerFunc: (error: { message: string }) => void,
+  ): Promise<PluginListenerHandle>
 }
 
 export class RecognitionUnsupportedError extends Error {
@@ -58,34 +62,17 @@ export class RecognitionUnsupportedError extends Error {
   }
 }
 
-let enginePromise: Promise<Engine> | null = null
-let modelPromise: Promise<{ engine: Engine; model: Model }> | null = null
+const SherpaAsr = registerPlugin<SherpaAsrPlugin>('SherpaAsr')
+let initializePromise: Promise<void> | null = null
 
-function loadModel(): Promise<{ engine: Engine; model: Model }> {
-  if (modelPromise) return modelPromise
-
-  if (!enginePromise) {
-    enginePromise = createVoskletMono().catch((error: unknown) => {
-      enginePromise = null
+function initializeSherpaAsr(): Promise<void> {
+  if (!initializePromise) {
+    initializePromise = SherpaAsr.initialize().catch((error: unknown) => {
+      initializePromise = null
       throw error
     })
   }
-
-  modelPromise = enginePromise
-    .then(async (engine) => {
-      const model = await engine.loadModel({
-        url: MODEL_URL,
-        id: 'vosk-model-small-ar-tn-0.1-linto-android',
-        storagePath: 'Arabic',
-      })
-      return { engine, model }
-    })
-    .catch((error: unknown) => {
-      modelPromise = null
-      throw new OfflineModelLoadError(error)
-    })
-
-  return modelPromise
+  return initializePromise
 }
 
 export function createRecognition(
@@ -203,156 +190,70 @@ function createNativeRecognition(
   onError?: (error: unknown) => void,
 ): RecognitionSession {
   let stopped = false
-  let stream: MediaStream | null = null
-  let audioContext: AudioContext | null = null
-  let source: MediaStreamAudioSourceNode | null = null
-  let transferer: AudioWorkletNode | null = null
-  let recognizer: StreamingRecognizer | null = null
-  let transcriptionQueue: Promise<void> = Promise.resolve()
-  let emittedFinalResultCount = 0
+  let listeners: PluginListenerHandle[] = []
+  let stopping: Promise<void> | null = null
 
-  const getEventText = (event: Event, includePartial: boolean): string => {
-    const detail = (event as CustomEvent<unknown>).detail
-    const payload =
-      detail !== null && typeof detail === 'object'
-        ? (detail as { text?: unknown; partial?: unknown })
-        : null
-    return String(
-      payload?.text ??
-        (includePartial ? payload?.partial : undefined) ??
-        detail ??
-        '',
-    )
-  }
-
-  const handlePartialResult = (event: Event) => {
-    if (stopped) return
-    const transcript = getEventText(event, true)
-    if (!transcript) return
-    console.log('[recognition] partial', transcript)
-    onResult({ transcript, isFinal: false })
-  }
-
-  const handleFinalResult = (event: Event) => {
-    if (stopped) return
-    const transcript = getEventText(event, false)
-    if (!transcript) return
-    emittedFinalResultCount += 1
-    console.log('[recognition] segment final', transcript)
-    onResult({ transcript, isFinal: true })
-  }
-
-  const cleanup = () => {
-    if (transferer) {
-      transferer.port.onmessage = null
-      transferer.disconnect()
-      transferer = null
-    }
-    source?.disconnect()
-    source = null
-    stream?.getTracks().forEach((track) => track.stop())
-    stream = null
-    if (recognizer) {
-      const activeRecognizer = recognizer
-      recognizer = null
-      activeRecognizer.raw?.removeEventListener?.('partialResult', handlePartialResult)
-      activeRecognizer.raw?.removeEventListener?.('result', handleFinalResult)
-      void activeRecognizer.cancel().catch((error: unknown) => {
-        console.error('[recognition] error', error)
-        onError?.(error)
-      })
-    }
-    if (audioContext && audioContext.state !== 'closed') {
-      void audioContext.close().catch((error: unknown) => {
-        console.error('[recognition] error', error)
-        onError?.(error)
-      })
-    }
-    audioContext = null
+  const removeListeners = async () => {
+    const activeListeners = listeners
+    listeners = []
+    await Promise.all(activeListeners.map((listener) => listener.remove()))
   }
 
   const reportError = (error: unknown) => {
     if (stopped) return
     stopped = true
-    cleanup()
+    void SherpaAsr.stop().catch((stopError: unknown) => {
+      console.error('[recognition] stop error', stopError)
+    })
+    void removeListeners().catch((removeError: unknown) => {
+      console.error('[recognition] listener cleanup error', removeError)
+    })
     console.error('[recognition] error', error)
     onError?.(error)
   }
 
   const start = async () => {
     if (stopped) return
-    if (!navigator.mediaDevices?.getUserMedia) throw new RecognitionUnsupportedError()
-
     try {
-      audioContext = new AudioContext()
-      const audioReady = audioContext.resume()
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: true,
-          noiseSuppression: true,
-        },
-      })
+      await initializeSherpaAsr()
+      if (stopped) return
+      listeners = await Promise.all([
+        SherpaAsr.addListener('onResult', (result) => {
+          if (!stopped) onResult(result)
+        }),
+        SherpaAsr.addListener('onError', ({ message }) => {
+          reportError(new Error(message))
+        }),
+      ])
       if (stopped) {
-        cleanup()
+        await removeListeners()
         return
       }
-
-      await audioReady
-      const { engine, model } = await loadModel()
-      if (stopped || !audioContext || !stream) {
-        cleanup()
-        return
-      }
-
-      recognizer = await model.createRecognizer({ sampleRate: audioContext.sampleRate })
-      if (stopped || !audioContext || !stream) {
-        cleanup()
-        return
-      }
-      recognizer.raw?.addEventListener?.('partialResult', handlePartialResult)
-      recognizer.raw?.addEventListener?.('result', handleFinalResult)
-      console.log('[recognition] streaming recognizer created')
-
-      source = audioContext.createMediaStreamSource(stream)
-      transferer = await engine.createTransferer(audioContext, 128 * 4)
-      if (stopped || !audioContext) {
-        cleanup()
-        return
-      }
-
-      transferer.port.onmessage = (event: MessageEvent<Float32Array>) => {
-        transcriptionQueue = transcriptionQueue
-          .then(async () => {
-            if (stopped || !recognizer) return
-            const activeRecognizer = recognizer
-            const previousFinalResultCount = emittedFinalResultCount
-            const segment = await activeRecognizer.accept(event.data)
-            const transcript = segment.trim()
-            if (
-              !stopped &&
-              transcript &&
-              emittedFinalResultCount === previousFinalResultCount
-            ) {
-              console.log('[recognition] segment final', transcript)
-              onResult({ transcript, isFinal: true })
-            }
-          })
-          .catch(reportError)
-      }
-      source.connect(transferer)
+      await SherpaAsr.start()
     } catch (error) {
-      stopped = true
-      cleanup()
-      console.error('[recognition] error', error)
+      reportError(error)
       throw error
     }
   }
 
   const stop = () => {
-    if (stopped) return
-    stopped = true
-    cleanup()
+    if (stopping) return
+    stopping = (async () => {
+      try {
+        await SherpaAsr.stop()
+      } catch (error) {
+        console.error('[recognition] stop error', error)
+        onError?.(error)
+      } finally {
+        stopped = true
+        try {
+          await removeListeners()
+        } catch (error) {
+          console.error('[recognition] listener cleanup error', error)
+          onError?.(error)
+        }
+      }
+    })()
   }
 
   return { start, stop }

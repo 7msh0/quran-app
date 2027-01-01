@@ -6,7 +6,6 @@ import ThemeToggle from '../components/ThemeToggle'
 import { ensureAudio } from '../offline/audioCache'
 import {
   createRecognition,
-  OfflineModelLoadError,
   RecognitionUnsupportedError,
   type RecognitionSession,
 } from '../speech/recognition'
@@ -275,9 +274,7 @@ export default function SurahReader() {
       if (recognitionRef.current !== recognition) return
       recognitionRef.current = null
       isTrackingRef.current = false
-      if (error instanceof OfflineModelLoadError) {
-        setTrackStatus('model-error')
-      } else if (error instanceof RecognitionUnsupportedError) {
+      if (error instanceof RecognitionUnsupportedError) {
         setTrackStatus('unsupported')
       } else if (
         error instanceof DOMException &&
